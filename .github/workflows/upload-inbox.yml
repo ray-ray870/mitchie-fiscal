@@ -56,6 +56,9 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             git diff --cached --stat
+            if git diff --cached --name-only | grep -qx 'scripts/config.json'; then
+              echo "config_changed=true" >> "$GITHUB_OUTPUT"
+            fi
             git commit -m "アップロードを反映: $(git diff --cached --name-only | grep -v '^upload/' | tr '\n' ' ')"
             git push
             echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -69,3 +72,16 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository }}/actions/workflows/deploy-with-check.yml/dispatches" \
             -d '{"ref":"main"}'
+
+      # config.json を置いたときは「年次データ更新（プレビュー）」も自動で実行する（2026-11-30〜）。
+      # （このワークフローからの push では、ほかのワークフローが自動で動かないため、ここで呼ぶ）
+      # 書き込むのは preview/ だけ。本番への反映は今まで通り手で行う。
+      - name: 年次データ更新（プレビュー）を自動実行
+        if: steps.commit.outputs.config_changed == 'true'
+        run: |
+          curl -sS -X POST \
+            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/annual-update.yml/dispatches" \
+            -d '{"ref":"main","inputs":{"confirm":"はい"}}'
+          echo "### config.json を置いたので「年次データ更新（プレビュー）」を実行しました" >> "$GITHUB_STEP_SUMMARY"

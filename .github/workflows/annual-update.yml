@@ -18,8 +18,18 @@ name: 年次データ更新（プレビュー）
 #   プレビューで確認してから「プレビューのデータを本番に反映」を実行する。
 #
 # 手順の説明は scripts/README.md の「【3月末】メイン更新」。
+#
+# 自動で動くとき（2026-11-30〜）：
+#   ・scripts/config.json が main に push されたとき（Claude が直接 push したとき）
+#   ・upload/ から config.json を置いたとき（「アップロードを反映」がこのワークフローを呼ぶ）
+#   どちらも書き込むのは preview/ だけ。本番への反映は今まで通り手で行う。
+#   今まで通りボタンから手で実行することもできる。
 
 on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'scripts/config.json'
   workflow_dispatch:
     inputs:
       confirm:
@@ -42,7 +52,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    if: github.event.inputs.confirm == 'はい'
+    if: github.event_name == 'push' || github.event.inputs.confirm == 'はい'
     env:
       MITCHIE_DATA_DIR: preview
     steps:
@@ -58,6 +68,21 @@ jobs:
 
       - name: 必要なライブラリをインストール
         run: pip install pandas openpyxl xlrd
+
+      - name: 0. config.json の確認（どの年度で更新するか）
+        run: |
+          python - <<'EOF'
+          import json, os
+          c = json.load(open("scripts/config.json", encoding="utf-8"))  # 書き方が壊れていればここで止まる
+          fy = c.get("fiscal_year_label"); py = c.get("population_year_label")
+          if not fy or not py:
+              raise SystemExit("config.json に fiscal_year_label / population_year_label がありません")
+          msg = (f"### 年次データ更新\n- きっかけ：{'config.json の更新（自動）' if os.environ['GITHUB_EVENT_NAME'] == 'push' else 'ボタンから実行'}\n"
+                 f"- 財政データ：{fy}\n- 人口：{py}\n")
+          print(msg)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fp:
+              fp.write(msg + "\n")
+          EOF
 
       - name: 1. 財政・人口などを更新
         run: python scripts/update_fiscal_data.py
